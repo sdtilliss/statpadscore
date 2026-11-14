@@ -43,7 +43,6 @@ export interface PlayerStats {
   bestScore: number;
   bestScoreSport: string;
   bestPercentile: number;
-  currentStreak: number;
   purpleHits: number;
   magicBeans: number; // perfect grids (see lib/magicBean.ts)
   // A "win" = holding rank 1 in a (day, sport) group, ranked by percentile

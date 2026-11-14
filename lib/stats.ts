@@ -38,25 +38,7 @@ export function computePlayerStats(scores: Score[]): PlayerStats[] {
   return Object.entries(byPlayer)
     .map(([, playerScores]) => {
       const name = playerScores[0].playerName;
-      const dateSet = new Set(playerScores.map((s) => s.date));
-      const dates = [...dateSet].sort();
-
-      // Streak: consecutive Statpad days ending today.
-      // Use the same 3am-PT day boundary as the rest of the app so the
-      // streak doesn't drift by a day around midnight UTC.
-      let streak = 0;
-      let check = getStatpadDate();
-      while (true) {
-        if (dateSet.has(check)) {
-          streak++;
-          // Walk back one day in UTC (anchor at noon to dodge DST edges).
-          const d = new Date(check + 'T12:00:00Z');
-          d.setUTCDate(d.getUTCDate() - 1);
-          check = d.toISOString().split('T')[0];
-        } else {
-          break;
-        }
-      }
+      const dates = [...new Set(playerScores.map((s) => s.date))].sort();
 
       const avgPercentile =
         playerScores.reduce((a, b) => a + b.percentile, 0) / playerScores.length;
@@ -101,7 +83,6 @@ export function computePlayerStats(scores: Score[]): PlayerStats[] {
         bestScore: best.totalScore,
         bestScoreSport: best.sport,
         bestPercentile: Math.max(...playerScores.map((s) => s.percentile)),
-        currentStreak: streak,
         purpleHits: playerScores.reduce((a, s) => a + (s.purpleTiles || 0), 0),
         magicBeans: playerScores.filter(isMagicBean).length,
         wins,
@@ -110,6 +91,45 @@ export function computePlayerStats(scores: Score[]): PlayerStats[] {
       };
     })
     .sort((a, b) => b.avgPercentile - a.avgPercentile);
+}
+
+// Current streak per player per sport: consecutive Statpad days, ending today,
+// on which the player has a score in that sport. Keyed by lowercase player
+// name, then sport.
+//
+// Streaks are per sport — playing NBA every day says nothing about your NFL
+// streak. They're derived purely from score dates, so a late upload for a
+// missed day repairs the streak. Pass the full score history, not a
+// month-filtered slice, or a streak gets clipped at the 1st of the month.
+export function computeSportStreaks(scores: Score[]): Record<string, Record<string, number>> {
+  const datesOf: Record<string, Record<string, Set<string>>> = {};
+  for (const s of scores) {
+    const key = s.playerName.toLowerCase();
+    if (!datesOf[key]) datesOf[key] = {};
+    if (!datesOf[key][s.sport]) datesOf[key][s.sport] = new Set();
+    datesOf[key][s.sport].add(s.date);
+  }
+
+  // Same 3am-PT day boundary as the rest of the app, so the streak doesn't
+  // drift by a day around midnight UTC.
+  const today = getStatpadDate();
+  const streaks: Record<string, Record<string, number>> = {};
+  for (const [player, bySport] of Object.entries(datesOf)) {
+    streaks[player] = {};
+    for (const [sport, dates] of Object.entries(bySport)) {
+      let streak = 0;
+      let check = today;
+      while (dates.has(check)) {
+        streak++;
+        // Walk back one day in UTC (anchor at noon to dodge DST edges).
+        const d = new Date(check + 'T12:00:00Z');
+        d.setUTCDate(d.getUTCDate() - 1);
+        check = d.toISOString().split('T')[0];
+      }
+      streaks[player][sport] = streak;
+    }
+  }
+  return streaks;
 }
 
 export interface MonthlyTitle {

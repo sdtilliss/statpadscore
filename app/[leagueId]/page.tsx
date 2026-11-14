@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useMemo, type CSSProperties, type Rea
 import { useParams } from 'next/navigation';
 import type { Score, League, TripleCrown } from '@/lib/types';
 import { isMagicBean, MAGIC_BEAN_COLOR, MAGIC_BEAN_ICON } from '@/lib/magicBean';
-import { computePlayerStats, computeMonthlyTitles, aggregateMonthlyTitles } from '@/lib/stats';
+import { computePlayerStats, computeMonthlyTitles, aggregateMonthlyTitles, computeSportStreaks } from '@/lib/stats';
 import { compareForRanking } from '@/lib/ranking';
 
 const SPORT_COLORS: Record<string, string> = {
@@ -274,10 +274,11 @@ function StatTile({ label, value, color, sub, rank, tooltip }: { label: string; 
 }
 
 function AllStatsView({
-  stats, monthlyTitles,
+  stats, monthlyTitles, streaks,
 }: {
   stats: ReturnType<typeof computePlayerStats>;
   monthlyTitles: Record<string, { total: number; bySport: Record<string, number> }>;
+  streaks: ReturnType<typeof computeSportStreaks>;
 }) {
   // Full-history stat sheet: everything we track, plus wins + placement.
   // Ranked by wins, then avg placement (lower is better), then avg percentile.
@@ -314,10 +315,12 @@ function AllStatsView({
       })}
     </div>
   );
-  const SPORT_COLS = '52px repeat(6, 1fr)';
+  const SPORT_COLS = '52px repeat(7, 1fr)';
   // Month titles: whoever led a sport's avg percentile for a calendar month.
   const titlesOf = (pl: P) => monthlyTitles[pl.playerName.toLowerCase()]?.total ?? 0;
   const titlesOfSport = (pl: P, sport: string) => monthlyTitles[pl.playerName.toLowerCase()]?.bySport[sport] ?? 0;
+  // Current streak in one sport (consecutive days played, ending today).
+  const streakOf = (pl: P, sport: string) => streaks[pl.playerName.toLowerCase()]?.[sport] ?? 0;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {ranked.map((p, i) => {
@@ -350,7 +353,6 @@ function AllStatsView({
                 {medal ?? <span style={{ color: '#555', fontSize: 13 }}>{i + 1}</span>}
               </span>
               <span style={{ fontWeight: 800, fontSize: 15, color: '#fff', flex: 1 }}>{p.playerName}</span>
-              {p.currentStreak > 1 && <span style={{ color: '#f5a623', fontSize: 12, fontWeight: 700 }}>🔥 {p.currentStreak}d</span>}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, marginBottom: 6 }}>
@@ -392,7 +394,7 @@ function AllStatsView({
 
             {/* Per-sport breakdown: every stat we keep per category */}
             <div style={{ display: 'grid', gridTemplateColumns: SPORT_COLS, gap: 4, padding: '0 2px 4px' }}>
-              {['', 'W', '🎖️', 'Plc', 'Avg%', 'Best%', '💜'].map((h, k) => (
+              {['', 'W', '🎖️', 'Plc', 'Avg%', 'Best%', '💜', '🔥'].map((h, k) => (
                 <div key={k} style={{ fontSize: 9, color: '#444', fontWeight: 700, textAlign: k === 0 ? 'left' : 'center', letterSpacing: 0.5 }}>{h}</div>
               ))}
             </div>
@@ -413,6 +415,7 @@ function AllStatsView({
                     <span style={{ fontSize: 12, fontWeight: 700, color: '#ccc', textAlign: 'center' }}>{sd.avgPercentile}</span>
                     <span style={{ fontSize: 12, fontWeight: 700, color: '#ccc', textAlign: 'center' }}>{sd.bestPercentile}</span>
                     <span style={{ fontSize: 12, fontWeight: 700, color: sd.purpleHits > 0 ? '#a855f7' : '#444', textAlign: 'center' }}>{sd.purpleHits}</span>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: streakOf(p, s) > 1 ? '#f5a623' : '#444', textAlign: 'center' }}>{streakOf(p, s)}</span>
                   </div>
                 );
               })}
@@ -453,13 +456,22 @@ function StatsTab({ scores, currentMonth }: { scores: Score[]; currentMonth: str
   // Month titles are always all-time — "won March" doesn't depend on the
   // window toggle, so this is computed off the full `scores`, not `filtered`.
   const monthlyTitles = useMemo(() => aggregateMonthlyTitles(computeMonthlyTitles(scores)), [scores]);
+  // Streaks are per sport and "current" by nature, so they're computed off the
+  // full `scores` too — a month-filtered slice would clip a streak at the 1st.
+  // Hidden when browsing a past month, where a live streak would be misleading.
+  const streaks = useMemo(() => computeSportStreaks(scores), [scores]);
+  const showStreaks = range !== 'month' || month === currentMonth;
 
   const allSports = [...new Set(stats.flatMap((p) => Object.keys(p.sportBreakdown)))].sort();
   const sport = activeSport && allSports.includes(activeSport) ? activeSport : allSports[0];
 
   const sportRanking = stats
     .filter((p) => sport && p.sportBreakdown[sport])
-    .map((p) => ({ ...p, sd: p.sportBreakdown[sport] }))
+    .map((p) => ({
+      ...p,
+      sd: p.sportBreakdown[sport],
+      streak: showStreaks ? streaks[p.playerName.toLowerCase()]?.[sport] ?? 0 : 0,
+    }))
     .sort((a, b) => b.sd.avgPercentile - a.sd.avgPercentile);
 
   return (
@@ -499,7 +511,7 @@ function StatsTab({ scores, currentMonth }: { scores: Score[]; currentMonth: str
           {range === 'month' ? `No games in ${monthLabel(month)}.` : 'No data yet.'}
         </div>
       ) : range === 'allstats' ? (
-        <AllStatsView stats={stats} monthlyTitles={monthlyTitles} />
+        <AllStatsView stats={stats} monthlyTitles={monthlyTitles} streaks={streaks} />
       ) : (
       <>
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, overflowX: 'auto', paddingBottom: 2 }}>
@@ -528,7 +540,7 @@ function StatsTab({ scores, currentMonth }: { scores: Score[]; currentMonth: str
                 <div style={{ fontWeight: 700, fontSize: 15, color: '#fff' }}>{p.playerName}</div>
                 <div style={{ fontSize: 12, color: '#666', marginTop: 2 }}>
                   {p.sd.count} game{p.sd.count !== 1 ? 's' : ''}
-                  {p.currentStreak > 1 && <span style={{ color: '#f5a623', marginLeft: 8 }}>🔥 {p.currentStreak}d</span>}
+                  {p.streak > 1 && <span style={{ color: '#f5a623', marginLeft: 8 }}>🔥 {p.streak}d</span>}
                   {p.sd.purpleHits > 0 && <span style={{ color: '#a855f7', marginLeft: 8 }}>💜 {p.sd.purpleHits}</span>}
                   <span style={{ marginLeft: 8 }}>best {p.sd.bestPercentile}%</span>
                 </div>
