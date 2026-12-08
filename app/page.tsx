@@ -108,6 +108,10 @@ export default function Home() {
               value={code}
               onChange={(e) => setCode(e.target.value)}
               placeholder="Paste league code"
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
               style={{
                 flex: 1, background: '#141414', border: '1px solid #2a2a2a',
                 borderRadius: 10, padding: '12px 14px', fontSize: 14,
